@@ -1,0 +1,224 @@
+<?php
+
+namespace App\Http\Controllers;
+use App\Models\slide;
+use App\Models\Product;
+use App\Models\Comment;
+use App\Models\ProductType;
+use App\Models\BillDetail;
+use Illuminate\Support\Facades\Session;
+use Illuminate\Http\Request;
+use App\Models\Cart;
+use App\Models\Customer;
+use App\Models\Bill;
+use App\Models\Wishlist;
+
+class PageController extends Controller
+{
+    public function getIndex(){        {
+        $slide = slide::all();
+        $new_product  = Product::where('new', 1)->paginate(4);
+        $promotion_product = Product::where('promotion_price', '<>', 0)->paginate(8);
+        return view('page.trangchu', compact('slide', 'new_product', 'promotion_product'));
+    }
+    }
+    public function getDetail($id){
+        $sanpham = Product::where ('id', $id)->first();
+        $splienquan = Product::where ('id','<>', $sanpham->id,'and', 'id_type', '=', $sanpham->id_type,)->paginate(3);
+        $comments = Comment::where('id_product', $id)->get();
+        return view('page.chitiet_sanpham', compact('sanpham', 'splienquan', 'comments'));    
+    }
+    
+    public function getLoaiSp($type){
+        $type_product = ProductType::all();
+        $sp_theoloai = Product::where('id_type', $type)->get();
+        $sp_khac = Product::where('id_type', '<>', $type)->paginate(3);
+        return view('page.loai_sanpham', compact('sp_theoloai','type_product', 'sp_khac'));
+    }
+    public function getAbout(){
+        return view('page.about');
+    }
+    public function getContact(){
+        return view('page.lienhe');
+    }
+    public function getAdminAdd()
+    {
+        return view('pageadmin.formAdd');
+    }
+    public function postAdminAdd(Request $request)
+    {
+        $product = new Product();
+        if ($request->hasFile('inputImage')) {
+            $file = $request->file('inputImage');
+            $fileName = $file->getClientOriginalName('inputImage');
+            $file->move('source/image/product', $fileName);
+        }
+        $file_name = null;
+        if ($request->file('inputImage') != null) {
+            $file_name = $request->file('inputImage')->getClientOriginalName();
+        }
+
+        $product->name = $request->inputName;
+        $product->image = $file_name;
+        $product->description = $request->inputDescription;
+        $product->unit_price = $request->inputPrice;
+        $product->promotion_price = $request->inputPromotionPrice;
+        $product->unit = $request->inputUnit;
+        $product->new = $request->inputNew;
+        $product->id_type = $request->inputType;
+        $product->save();
+        return $this->getIndexAdmin();
+    }
+    public function getIndexAdmin()
+    {
+        $products =  Product::all();
+        return view('pageadmin.admin')->with(['products' => $products, 'sumSold' => count(BillDetail::all())]);
+    }
+
+    public function postAdminDelete($id)
+    {
+        $product = Product::find($id);
+        if ($product) {
+            $product->delete();
+        }
+        return $this->getIndexAdmin();
+    }
+
+    public function getAdminEdit($id)
+    {
+        $product = Product::find($id);
+        return view('pageadmin.formEdit')->with(['product' => $product]);
+    }
+
+    public function postAdminEdit(Request $request)
+{
+    $id = $request->editId;
+
+    $product = Product::find($id);
+
+    if ($request->hasFile('editImage')) {
+        $file = $request->file('editImage');
+        $fileName = $file->getClientOriginalName('editImage');
+        $file->move('source/image/product', $fileName);
+    }
+
+    if ($request->file('editImage') != null) {
+        $product->image = $fileName;
+    }
+
+    $product->name = $request->editName;
+    $product->description = $request->editDescription;
+    $product->unit_price = $request->editPrice;
+    $product->promotion_price = $request->editPromotionPrice;
+    $product->unit = $request->editUnit;
+    $product->new = $request->editNew;
+    $product->id_type = $request->editType;
+
+    $product->save();
+
+    return $this->getIndexAdmin();
+}
+  
+
+    // ------------------ CART ------------------
+public function getAddToCart(Request $req, $id)
+{
+    // dd($id);
+    if (Session::has('user')) {
+        if (Product::find($id)) {
+            $product = Product::find($id);
+            // dd($product);
+            
+            $oldCart = Session('cart') ? Session::get('cart') : null;
+            $newcart = new Cart($oldCart);
+            $newcart->add($product, $id);
+            // dd($cart);
+            
+            $req->session()->put('cart', $newcart);
+            return redirect()->back();
+        } else {
+            return '<script>alert("Không tìm thấy sản phẩm này.");window.location.assign("/");</script>';
+        }
+    } else {
+        return '<script>alert("Vui lòng đăng nhập để sử dụng chức năng này.");window.location.assign("/login");</script>';
+    }
+}
+
+    // ------------------ CHECKOUT ------------------
+public function getCheckout()
+{
+    if (Session::has('cart')) {
+        $oldCart = Session::get('cart');
+        $cart = new Cart($oldCart);
+        
+        return view('page.checkout')->with([
+            'cart' => Session::get('cart'),
+            'product_cart' => $cart->items,
+            'totalPrice' => $cart->totalPrice,
+            'totalQty' => $cart->totalQty
+        ]);
+    } else {
+        return redirect()->route('trangchu');
+    }
+}
+
+    public function postCheckout(Request $req)
+{
+    $cart = Session::get('cart');
+
+    // 1. Lưu thông tin khách hàng
+    $customer = new Customer;
+    $customer->name = $req->full_name;
+    $customer->gender = $req->gender;
+    $customer->email = $req->email;
+    $customer->address = $req->address;
+    $customer->phone_number = $req->phone;
+    $customer->note = $req->notes ?? "Không có ghi chú gì";
+    $customer->save();
+
+    // 2. Lưu hóa đơn (Bill)
+    $bill = new Bill;
+    $bill->id_customer = $customer->id;
+    $bill->date_order = date('Y-m-d');
+    $bill->total = $cart->totalPrice;
+    $bill->payment = $req->payment_method;
+    $bill->note = $req->notes ?? "Không có ghi chú gì";
+    $bill->save();
+
+    // 3. Lưu chi tiết hóa đơn (Bill Detail)
+    foreach ($cart->items as $key => $value) {
+        $bill_detail = new BillDetail;
+        $bill_detail->id_bill = $bill->id;
+        $bill_detail->id_product = $key; 
+        $bill_detail->quantity = $value['qty'];
+        $bill_detail->unit_price = $value['price'] / $value['qty'];
+        $bill_detail->save();
+    }
+
+    // 4. Xóa giỏ hàng và làm sạch Wishlist của người dùng
+    Session::forget('cart');
+    $wishlists = Wishlist::where('id_user', Session::get('user')->id)->get();
+    if ($wishlists->count() > 0) {
+        foreach ($wishlists as $element) {
+            $element->delete();
+        }
+    }
+
+    return redirect()->back()->with('thongbao', 'Đặt hàng thành công!');
+}
+    // Xóa 1 sản phẩm hoàn toàn khỏi giỏ hàng
+
+    // Xóa một mục khỏi giỏ hàng
+    public function getDelItemCart($id) {
+        $oldCart = Session::has('cart') ? Session::get('cart') : null;
+        $cart = new Cart($oldCart);
+        $cart->removeItem($id);
+        
+        if (count($cart->items) > 0) {
+            Session::put('cart', $cart);
+        } else {
+            Session::forget('cart');
+        }
+        return redirect()->back();
+    }
+}

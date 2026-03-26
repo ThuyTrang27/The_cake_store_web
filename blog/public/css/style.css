@@ -1,0 +1,11 @@
+.box {
+    background-color: red;
+    margin-left: 20%;
+    width: 50%;
+    height: 250px;
+
+}
+.box p {
+    color: yellow;
+
+}
